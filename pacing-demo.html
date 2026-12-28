@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#070b10">
+<title>Pacing Simulator: Live ECG &amp; Monitor Demo</title>
+<style>
+  :root {
+    --bg: #070b10; --panel: #0e151d; --panel2: #15202b; --line: #213040;
+    --text: #d9e3ec; --muted: #7f8e9d;
+    --ecg: #3dff8a; --art: #ff5a6e; --spo2: #55d6ff; --alarm: #ff3b4f;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+  body { min-height: 100vh; display: flex; flex-direction: column; gap: 10px;
+    padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+             max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+  button { font: inherit; color: inherit; }
+
+  /* ---------- Top bar ---------- */
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: .02em; white-space: nowrap; }
+  .brand .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ecg); box-shadow: 0 0 8px var(--ecg); }
+  .brand small { color: var(--muted); font-weight: 400; }
+  .alarms { flex: 1 1 200px; min-height: 48px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
+  .alarm { padding: 8px 16px; border-radius: 8px; font-weight: 700; letter-spacing: .08em; font-size: 15px;
+    background: var(--alarm); color: #fff; animation: flash 1s steps(2, start) infinite; }
+  @keyframes flash { 0% { opacity: 1; } 50% { opacity: .25; } }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+  .btn { min-height: 48px; min-width: 48px; padding: 0 16px; border-radius: 10px; cursor: pointer;
+    background: var(--panel2); border: 1px solid var(--line); touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  .btn:active { background: #1e2c3a; }
+  .btn:disabled { cursor: default; opacity: .5; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .seg button { min-height: 48px; min-width: 48px; padding: 0 14px; background: var(--panel2); border: 0;
+    border-right: 1px solid var(--line); cursor: pointer; touch-action: manipulation; }
+  .seg button:last-child { border-right: 0; }
+  .seg button[aria-pressed="true"] { background: #1c3d2d; color: #c4ffdc; font-weight: 600; }
+  .seg-label { color: var(--muted); font-size: 13px; }
+
+  /* ---------- Monitor ---------- */
+  .monitor { display: grid; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+    grid-template-columns: minmax(0, 1fr) clamp(180px, 23vw, 280px);
+    grid-template-areas: "ecg hr" "art bp" "pleth spo2"; }
+  .trace { position: relative; background: #04070a; }
+  .trace canvas { position: absolute; left: 0; top: 0; display: block; width: 100%; height: 100%; }
+  .trace.ecg { grid-area: ecg; min-height: clamp(180px, 30vh, 330px); }
+  .trace.art { grid-area: art; min-height: clamp(84px, 13vh, 140px); }
+  .trace.pleth { grid-area: pleth; min-height: clamp(64px, 10vh, 110px); }
+  .tlabel { position: absolute; left: 10px; top: 6px; font-size: 12px; font-weight: 600; pointer-events: none; letter-spacing: .04em; }
+  .tlabel span { color: var(--muted); font-weight: 400; margin-left: 8px; }
+  .ecg .tlabel { color: var(--ecg); } .art .tlabel { color: var(--art); } .pleth .tlabel { color: var(--spo2); }
+
+  .vital { background: var(--panel); padding: 10px 14px; display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+  .vital.hr { grid-area: hr; color: var(--ecg); } .vital.bp { grid-area: bp; color: var(--art); } .vital.spo2 { grid-area: spo2; color: var(--spo2); }
+  .vital .lab { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 700; letter-spacing: .06em; }
+  .vital .lab small { color: var(--muted); font-weight: 400; letter-spacing: 0; }
+  .vital .val { font-weight: 600; line-height: 1.05; font-variant-numeric: tabular-nums; white-space: nowrap;
+    font-size: clamp(44px, 6vw, 84px); }
+  .vital.bp .val { font-size: clamp(32px, 4.3vw, 60px); }
+  .vital .sub { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+  .vital .sub b { color: inherit; font-weight: 600; }
+  .vital.bp .sub b { color: var(--art); }
+  .heart { display: inline-block; font-size: 22px; line-height: 1; transform-origin: center; }
+
+  /* ---------- Controls ---------- */
+  .controls { display: grid; gap: 10px; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; }
+  .card h2 { margin: 0 0 10px; font-size: 13px; font-weight: 700; color: var(--muted); letter-spacing: .08em; text-transform: uppercase; }
+  .card .seg { display: flex; margin-bottom: 10px; } .card .seg button { flex: 1; }
+
+  .stepper.disabled { opacity: .35; }
+  .stepper + .stepper { margin-top: 12px; }
+  .st-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .st-label { color: var(--muted); font-size: 13px; font-weight: 600; }
+  .st-val b { font-size: 38px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .st-val small { color: var(--muted); margin-left: 4px; font-size: 14px; }
+  .st-row { display: flex; align-items: center; gap: 8px; }
+  .st-btn { padding: 0; width: 52px; font-size: 26px; font-weight: 500; flex: none; }
+
+  input[type=range] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; height: 48px; margin: 0; background: transparent; --p: 50%; }
+  input[type=range]:focus { outline: none; }
+  input[type=range]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px;
+    background: linear-gradient(90deg, #8fb3cc var(--p), #263443 var(--p)); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 30px; height: 30px; margin-top: -11px; border-radius: 50%;
+    background: #eaf1f7; border: 0; box-shadow: 0 1px 4px rgba(0,0,0,.6); }
+  input[type=range]::-moz-range-track { height: 8px; border-radius: 4px; background: #263443; }
+  input[type=range]::-moz-range-progress { height: 8px; border-radius: 4px; background: #8fb3cc; }
+  input[type=range]::-moz-range-thumb { width: 30px; height: 30px; border-radius: 50%; background: #eaf1f7; border: 0; }
+  input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px #3d7fb0; }
+
+  details.card { padding: 0; }
+  details summary { list-style: none; min-height: 52px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between;
+    cursor: pointer; font-size: 13px; font-weight: 700; color: var(--muted); letter-spacing: .08em; text-transform: uppercase; }
+  details summary::-webkit-details-marker { display: none; }
+  details summary::after { content: "\25B8"; font-size: 16px; transition: transform .2s; }
+  details[open] summary::after { transform: rotate(90deg); }
+  details .inner { padding: 0 12px 12px; }
+
+  footer { text-align: center; color: var(--muted); font-size: 13px; padding: 4px 0 2px; }
+
+  /* ---------- Responsive ---------- */
+  @media (max-width: 900px) { .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 640px) {
+    .topbar { gap: 8px; }
+    .brand small { display: none; }
+    .alarms { flex: 1 1 0; justify-content: flex-end; gap: 6px; }
+    .alarm { padding: 6px 10px; font-size: 13px; }
+    .tools { flex: 1 1 100%; justify-content: space-between; }
+    .seg-label { display: none; }
+    .monitor { grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-areas: "hr bp spo2" "ecg ecg ecg" "art art art" "pleth pleth pleth"; }
+    .vital { padding: 8px 10px; }
+    .vital .val { font-size: 38px; } .vital.bp .val { font-size: 25px; line-height: 1.6; }
+    .vital .sub { font-size: 12px; }
+    .trace.ecg { min-height: 190px; } .trace.art { min-height: 92px; } .trace.pleth { min-height: 70px; }
+    .controls { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand"><span class="dot"></span>Pacing Simulator <small>live demo</small></div>
+  <div class="alarms" id="alarms" aria-live="polite"></div>
+  <div class="tools">
+    <span class="seg-label">Sweep</span>
+    <div class="seg" id="speedSeg" role="group" aria-label="Sweep speed (mm/s)">
+      <button type="button" data-speed="12.5">12.5</button>
+      <button type="button" data-speed="25">25</button>
+      <button type="button" data-speed="50">50</button>
+    </div>
+    <button type="button" class="btn" id="pauseBtn">Pause</button>
+    <button type="button" class="btn" id="resetBtn">Reset</button>
+  </div>
+</header>
+
+<main class="monitor">
+  <div class="trace ecg"><canvas id="ecgCanvas" aria-label="ECG lead II trace"></canvas>
+    <div class="tlabel">II<span id="ecgInfo">x1 · 25 mm/s</span></div></div>
+  <div class="vital hr">
+    <div class="lab">HR <span class="heart" id="heart">&#9829;</span></div>
+    <div class="val" id="hrVal">--</div>
+    <div class="sub">bpm <small>· low 50</small></div>
+  </div>
+  <div class="trace art"><canvas id="artCanvas" aria-label="Arterial pressure trace"></canvas>
+    <div class="tlabel">ART<span>mmHg</span></div></div>
+  <div class="vital bp">
+    <div class="lab">ART <small>mmHg</small></div>
+    <div class="val" id="bpVal">--/--</div>
+    <div class="sub">mean <b id="mapVal">--</b></div>
+  </div>
+  <div class="trace pleth"><canvas id="plethCanvas" aria-label="Plethysmograph trace"></canvas>
+    <div class="tlabel">PLETH</div></div>
+  <div class="vital spo2">
+    <div class="lab">SpO&#8322; <small>%</small></div>
+    <div class="val" id="spo2Val">--</div>
+    <div class="sub">low 92</div>
+  </div>
+</main>
+
+<section class="controls" aria-label="Controls">
+  <div class="card">
+    <h2>Rhythm</h2>
+    <div class="seg" id="modeSeg" role="group" aria-label="Rhythm mode">
+      <button type="button" data-mode="sinus">Sinus</button>
+      <button type="button" data-mode="vvi">VVI paced</button>
+    </div>
+    <div id="stSinus"></div>
+  </div>
+  <div class="card"><h2>Pacing rate</h2><div id="stRate"></div></div>
+  <div class="card"><h2>Output</h2><div id="stOutput"></div></div>
+  <details class="card" id="instructor">
+    <summary>Instructor</summary>
+    <div class="inner"><div id="stThreshold"></div><div id="stEscape"></div></div>
+  </details>
+</section>
+
+<footer>Capability demo only. Simulated data, not for clinical use.</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ================= Utilities ================= */
+  var clamp = function (v, a, b) { return Math.min(b, Math.max(a, v)); };
+  var lerp = function (a, b, t) { return a + (b - a) * t; };
+  var smooth = function (x) { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+  var gauss = function (t, c, w) { var d = t - c; return Math.exp(-(d * d) / (2 * w * w)); };
+  var $ = function (id) { return document.getElementById(id); };
+
+  // Seeded PRNG so the natural variation is reproducible.
+  var seed = 20261228;
+  function rand() {
+    seed = (seed + 0x6D2B79F5) | 0;
+    var t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  function randn() { var u = 0; while (u === 0) u = rand(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rand()); }
+  // Deterministic per-sample noise, so the trace does not shimmer between frames.
+  function hashNoise(i) { var x = Math.sin(i * 12.9898) * 43758.5453; return (x - Math.floor(x)) * 2 - 1; }
+
+  /* ================= Shared state ================= */
+  var DEFAULTS = { mode: 'vvi', sinusRate: 75, pacingRate: 70, output: 5, threshold: 2.0, escapeRate: 35, speed: 25, paused: false };
+  var state = {};
+
+  /* ================= Waveform generator ================= */
+  var Waveform = (function () {
+    // A beat is a sum of Gaussians: [amplitude mV, centre s after beat event, width s].
+    function components(type, rr) {
+      var s = Math.sqrt(clamp(rr, 0.3, 2.5));        // QT shortens as rate rises
+      if (type === 'sinus') return [
+        [0.15, 0.060, 0.022],                         // P
+        [-0.10, 0.155, 0.008],                        // Q
+        [1.15, 0.175, 0.010],                         // R
+        [-0.28, 0.197, 0.010],                        // S
+        [0.32, 0.175 + 0.27 * s, 0.045]               // T
+      ];
+      if (type === 'paced') return [                  // event time = pacing spike
+        [-0.15, 0.030, 0.012],
+        [1.50, 0.075, 0.028],                         // wide, tall paced QRS
+        [-0.55, 0.140, 0.022],
+        [-0.45, 0.075 + 0.30 * s, 0.065]              // discordant T
+      ];
+      return [                                        // ventricular escape
+        [1.20, 0.060, 0.030],
+        [0.30, 0.105, 0.020],
+        [-0.45, 0.150, 0.028],
+        [-0.40, 0.060 + 0.33 * s, 0.075]
+      ];
+    }
+    var QRS_OFFSET = { sinus: 0.175, paced: 0.075, escape: 0.06 };
+
+    function makeBeat(type, t, rr) {
+      var k = 1 + 0.04 * randn();                     // beat-to-beat amplitude jitter
+      var comps = components(type, rr).map(function (c) {
+        return [c[0] * k * (1 + 0.03 * randn()), c[1] + 0.002 * randn(), c[2]];
+      });
+      var start = Infinity, end = -Infinity;
+      comps.forEach(function (c) { start = Math.min(start, t + c[1] - 4 * c[2]); end = Math.max(end, t + c[1] + 4 * c[2]); });
+      var qrsT = t + QRS_OFFSET[type];
+      return { type: type, t: t, qrsT: qrsT, comps: comps, start: start, end: end, counted: false,
+               ps: qrsT + 0.13, pl: qrsT + 0.24, dia: 60, pp: 40 };
+    }
+    function beatValue(b, t) {
+      var v = 0, d = t - b.t;
+      for (var i = 0; i < b.comps.length; i++) { var c = b.comps[i]; v += c[0] * gauss(d, c[1], c[2]); }
+      return v;
+    }
+    function baseline(t, k) {                         // slow wander plus tiny noise
+      return 0.05 * Math.sin(2 * Math.PI * 0.21 * t) + 0.03 * Math.sin(2 * Math.PI * 0.067 * t + 1.3) + 0.008 * hashNoise(k || 0);
+    }
+    function pressurePulse(g) {                       // 0..1 arterial pulse with dicrotic notch
+      if (g <= 0) return 0;
+      if (g < 0.10) { var s = Math.sin(Math.PI / 2 * g / 0.10); return s * s; }
+      return Math.exp(-Math.pow((g - 0.10) / 0.28, 1.3)) - 0.10 * gauss(g, 0.33, 0.018) + 0.06 * gauss(g, 0.37, 0.03);
+    }
+    function plethPulse(g) {                          // 0..1 smoother pleth pulse
+      if (g <= 0) return 0;
+      if (g < 0.18) { var s = Math.sin(Math.PI / 2 * g / 0.18); return s * s; }
+      return Math.exp(-Math.pow((g - 0.18) / 0.4, 1.4)) + 0.05 * gauss(g, 0.45, 0.05);
+    }
+    return { makeBeat: makeBeat, beatValue: beatValue, baseline: baseline, pressurePulse: pressurePulse, plethPulse: plethPulse };
+  })();
+
+  /* ================= Pacemaker & capture logic ================= */
+  var Pacemaker = {
+    interval: function () { return 60 / state.pacingRate; },
+    capturing: function () { return state.output >= state.threshold; }
+  };
+
+  /* ================= Monitor model ================= */
+  var Monitor = (function () {
+    var m = { hr: 0, perfHr: 0, sys: 100, dia: 60, spo2: 98, qrs: [] };
+
+    function targets(hr) {
+      var sys, dia, spo2;
+      if (hr >= 55) { sys = 100; dia = 60; spo2 = 98; }
+      else if (hr >= 35) { var f = (hr - 35) / 20; sys = lerp(60, 100, f); dia = lerp(35, 60, f); spo2 = lerp(90, 98, f); }
+      else { var g = hr / 35; sys = lerp(25, 60, g); dia = lerp(12, 35, g); spo2 = lerp(80, 90, g); }
+      if (hr > 150) { var h = clamp((hr - 150) / 40, 0, 1); sys -= 20 * h; dia -= 8 * h; }   // poor filling at very fast rates
+      if (state.mode === 'sinus') { var a = clamp((hr - 35) / 20, 0, 1); sys += 18 * a; dia += 12 * a; } // atrial kick
+      return { sys: sys, dia: dia, spo2: spo2 };
+    }
+    // Heart rate from the actual intervals between QRS complexes.
+    function measuredHr(now) {
+      var q = m.qrs, n = q.length;
+      if (n < 2) return 0;
+      var since = now - q[n - 1];
+      if (since > 8) return 0;
+      var k = Math.min(4, n - 1), rr = (q[n - 1] - q[n - 1 - k]) / k, hr = 60 / rr;
+      if (since > rr) hr = Math.min(hr, 60 / since);   // falls during a pause
+      return hr;
+    }
+    function approach(cur, target, dt, tauDown, tauUp) {
+      var tau = target < cur ? tauDown : tauUp;
+      return cur + (target - cur) * (1 - Math.exp(-dt / tau));
+    }
+    return {
+      values: m,
+      onQrs: function (t) { m.qrs.push(t); if (m.qrs.length > 30) m.qrs.shift(); },
+      update: function (dt, now) {
+        m.hr = measuredHr(now);
+        m.perfHr += (m.hr - m.perfHr) * (1 - Math.exp(-dt / 1.5));
+        var tg = targets(m.perfHr);
+        m.sys = approach(m.sys, tg.sys, dt, 4.0, 3.0);      // falls over ~12 s, recovers over ~9 s
+        m.dia = approach(m.dia, tg.dia, dt, 4.0, 3.0);
+        m.spo2 = approach(m.spo2, tg.spo2, dt, 10.0, 3.0);  // drifts down over ~30 s
+      },
+      reset: function (hr) { m.qrs = []; m.hr = m.perfHr = hr; var tg = targets(hr); m.sys = tg.sys; m.dia = tg.dia; m.spo2 = tg.spo2; },
+      map: function () { return m.dia + (m.sys - m.dia) / 3; }
+    };
+  })();
+
+  /* ================= Beat scheduler ================= */
+  var Scheduler = (function () {
+    var beats = [], spikes = [];
+    var now = 0, paceRef = 0, lastDepol = 0, lastSinus = 0, sinJit = 1, escJit = 1;
+    var onQrs = null, quiet = false;
+
+    function nextEvent() {
+      if (state.mode === 'sinus') return { type: 'sinus', at: lastSinus + 60 / state.sinusRate * sinJit };
+      var spike = paceRef + Pacemaker.interval();
+      var esc = state.escapeRate > 0 ? lastDepol + 60 / state.escapeRate * escJit : Infinity;
+      return spike <= esc ? { type: 'spike', at: spike } : { type: 'escape', at: esc };
+    }
+    function addBeat(type, at, rr) {
+      var b = Waveform.makeBeat(type, at, rr), v = Monitor.values;
+      b.dia = v.dia; b.pp = v.sys - v.dia;            // stamp the pressure this beat will generate
+      beats.push(b);
+    }
+    function fire(type, at) {
+      var rr = at - lastDepol;
+      if (type === 'sinus') {
+        addBeat('sinus', at, at - lastSinus); lastSinus = at; lastDepol = at; sinJit = 1 + 0.025 * randn();
+      } else if (type === 'spike') {
+        var captured = Pacemaker.capturing();         // spike always fires; QRS only if captured
+        spikes.push({ t: at, captured: captured, wall: performance.now() });
+        if (captured) { addBeat('paced', at, rr); lastDepol = at; }
+        paceRef = at;
+      } else {                                        // escape beat is sensed: VVI timer resets
+        addBeat('escape', at, rr); lastDepol = at; paceRef = at; escJit = 1 + 0.03 * randn();
+      }
+    }
+    function advance(dt) {
+      var target = now + dt, guard = 0;
+      while (guard++ < 200) {
+        var ev = nextEvent(), at = Math.max(ev.at, now);
+        if (at > target) break;
+        now = at; fire(ev.type, at);
+      }
+      now = target;
+      for (var i = 0; i < beats.length; i++) {
+        var b = beats[i];
+        if (!b.counted && b.qrsT <= now) { b.counted = true; Monitor.onQrs(b.qrsT); if (onQrs && !quiet) onQrs(b); }
+      }
+      while (beats.length && beats[0].end < now - 45) beats.shift();
+      while (spikes.length && spikes[0].t < now - 45) spikes.shift();
+    }
+    function modeChanged() {
+      if (state.mode === 'sinus') lastSinus = now - 30 / state.sinusRate;
+      else { paceRef = now - Pacemaker.interval() / 2; lastDepol = now; }
+    }
+    // Start from a clean state and pre-run 15 s so the screen is already full.
+    function reset() {
+      beats.length = 0; spikes.length = 0; now = 0; paceRef = 0; lastDepol = 0; lastSinus = 0; sinJit = escJit = 1;
+      Monitor.reset(state.mode === 'sinus' ? state.sinusRate : state.pacingRate);
+      quiet = true;
+      for (var i = 0; i < 300; i++) { advance(0.05); Monitor.update(0.05, now); }
+      Monitor.reset(Monitor.values.hr || state.pacingRate);
+      Monitor.values.qrs = beats.filter(function (b) { return b.counted; }).map(function (b) { return b.qrsT; }).slice(-30);
+      quiet = false;
+    }
+    return {
+      beats: beats, spikes: spikes, advance: advance, reset: reset, modeChanged: modeChanged,
+      now: function () { return now; },
+      setOnQrs: function (fn) { onQrs = fn; }
+    };
+  })();
+
+  /* ================= Renderer ================= */
+  var Renderer = (function () {
+    function view(id) { var c = $(id); return { c: c, ctx: c.getContext('2d'), w: 0, h: 0, dpr: 1, bg: null }; }
+    var ecg = view('ecgCanvas'), art = view('artCanvas'), pleth = view('plethCanvas');
+
+    function pxPerMm(v) { return v.w < 520 ? 3 : 4; }
+    function resize(v) {
+      var r = v.c.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 3);
+      var w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
+      if (w === v.w && h === v.h && dpr === v.dpr) return;
+      v.w = w; v.h = h; v.dpr = dpr;
+      v.c.width = Math.round(w * dpr); v.c.height = Math.round(h * dpr);
+      v.bg = null;
+    }
+    function offscreen(v) { var o = document.createElement('canvas'); o.width = v.c.width; o.height = v.c.height; return o; }
+
+    // ECG paper grid: 1 mm small squares, 5 mm large squares, kept muted.
+    function ecgGrid(v) {
+      var o = offscreen(v), g = o.getContext('2d'), step = pxPerMm(v) * v.dpr;
+      g.fillStyle = '#04070a'; g.fillRect(0, 0, o.width, o.height);
+      for (var pass = 0; pass < 2; pass++) {
+        g.strokeStyle = pass ? 'rgba(90,150,120,0.30)' : 'rgba(90,150,120,0.11)';
+        g.lineWidth = 1; g.beginPath();
+        for (var i = 0, x = 0; x < o.width; i++, x = i * step) {
+          if ((i % 5 === 0) === !!pass) { var px = Math.round(x) + 0.5; g.moveTo(px, 0); g.lineTo(px, o.height); }
+        }
+        for (var j = 0, y = 0; y < o.height; j++, y = j * step) {
+          if ((j % 5 === 0) === !!pass) { var py = Math.round(o.height - y) - 0.5; g.moveTo(0, py); g.lineTo(o.width, py); }
+        }
+        g.stroke();
+      }
+      return o;
+    }
+    function scaleLines(v, levels, toY) {
+      var o = offscreen(v), g = o.getContext('2d');
+      g.fillStyle = '#04070a'; g.fillRect(0, 0, o.width, o.height);
+      g.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
+      g.strokeStyle = 'rgba(140,160,180,0.18)'; g.fillStyle = 'rgba(160,175,190,0.55)';
+      g.font = '10px -apple-system, Segoe UI, sans-serif'; g.textAlign = 'right';
+      if (g.setLineDash) g.setLineDash([3, 5]);
+      levels.forEach(function (l) {
+        var y = Math.round(toY(l)) + 0.5;
+        g.beginPath(); g.moveTo(0, y); g.lineTo(v.w, y); g.stroke();
+        g.fillText(String(l), v.w - 4, y - 3);
+      });
+      return o;
+    }
+    function begin(v, makeBg) {
+      resize(v);
+      if (!v.bg) v.bg = makeBg();
+      var c = v.ctx;
+      c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(v.bg, 0, 0);
+      c.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
+      c.lineJoin = 'round'; c.lineCap = 'round';
+      return c;
+    }
+    // Time-based scroll: sample k sits at absolute time k/pps; the right edge is "now".
+    function strokeTrace(v, now, pps, sample, color, width) {
+      var c = v.ctx, k0 = Math.floor(now * pps), n = v.w + 2, x, y;
+      c.beginPath();
+      for (var i = n; i >= 0; i--) {
+        var k = k0 - i, t = k / pps;
+        x = v.w - (now * pps - k); y = sample(t, k);
+        if (i === n) c.moveTo(x, y); else c.lineTo(x, y);
+      }
+      c.strokeStyle = color; c.lineWidth = width; c.stroke();
+      c.fillStyle = '#fff'; c.beginPath(); c.arc(x, y, 2.2, 0, Math.PI * 2); c.fill();
+    }
+
+    function drawEcg(now) {
+      var v = ecg, c = begin(v, function () { return ecgGrid(v); });
+      var mm = pxPerMm(v), pps = state.speed * mm, mv = 10 * mm, base = v.h * 0.62;
+      var beats = Scheduler.beats, j = 0;
+      strokeTrace(v, now, pps, function (t, k) {
+        while (j < beats.length && beats[j].end < t) j++;
+        var val = Waveform.baseline(t, k);
+        for (var q = j; q < beats.length && beats[q].start <= t; q++) val += Waveform.beatValue(beats[q], t);
+        return base - val * mv;
+      }, '#3dff8a', 1.8);
+      // Pacing spikes: thin, sharp verticals (too narrow to sample, so drawn directly).
+      var tMin = now - v.w / pps;
+      c.strokeStyle = '#eafff2'; c.lineWidth = 1.4; c.beginPath();
+      Scheduler.spikes.forEach(function (s) {
+        if (s.t < tMin || s.t > now) return;
+        var x = Math.round(v.w - (now - s.t) * pps) + 0.5, y0 = base - Waveform.baseline(s.t) * mv;
+        c.moveTo(x, y0 + 0.3 * mv); c.lineTo(x, Math.max(4, y0 - 2.4 * mv));
+      });
+      c.stroke();
+    }
+
+    function drawArt(now) {
+      var v = art, top = 8, bottom = 4;
+      var toY = function (p) { return v.h - bottom - (p / 160) * (v.h - top - bottom); };
+      begin(v, function () { return scaleLines(v, [40, 80, 120], toY); });
+      var beats = Scheduler.beats, k = -1, decay = function (g) { return 1 - 0.35 * (1 - Math.exp(-Math.max(0, g - 0.9) / 1.5)); };
+      strokeTrace(v, now, 25 * pxPerMm(v), function (t) {
+        while (k + 1 < beats.length && beats[k + 1].ps <= t) k++;
+        if (k < 0) return toY(Monitor.values.dia);
+        var b = beats[k], p = beats[k - 1], g = t - b.ps, val;
+        var own = b.dia * decay(g);
+        val = p ? lerp(p.dia * decay(t - p.ps), own, smooth(g / 0.1)) : own;  // continuous diastolic run-off
+        val += b.pp * Waveform.pressurePulse(g) + (p ? p.pp * Waveform.pressurePulse(t - p.ps) : 0);
+        return toY(val);
+      }, '#ff5a6e', 1.8);
+    }
+
+    function drawPleth(now) {
+      var v = pleth;
+      begin(v, function () { return scaleLines(v, [], function () { return 0; }); });
+      var beats = Scheduler.beats, k = -1;
+      var amp = function (b) { return clamp(b.pp / 40, 0.1, 1.3); };
+      strokeTrace(v, now, 25 * pxPerMm(v), function (t) {
+        while (k + 1 < beats.length && beats[k + 1].pl <= t) k++;
+        var val = 0;
+        if (k >= 0) val += amp(beats[k]) * Waveform.plethPulse(t - beats[k].pl);
+        if (k >= 1) val += amp(beats[k - 1]) * Waveform.plethPulse(t - beats[k - 1].pl);
+        return v.h * 0.88 - val * v.h * 0.6;
+      }, '#55d6ff', 1.8);
+    }
+
+    return { draw: function (now) { drawEcg(now); drawArt(now); drawPleth(now); } };
+  })();
+
+  /* ================= UI wiring ================= */
+  var UI = (function () {
+    function makeStepper(host, o) {
+      host.className = 'stepper';
+      host.innerHTML =
+        '<div class="st-head"><span class="st-label">' + o.label + '</span><span class="st-val"><b></b><small>' + o.unit + '</small></span></div>' +
+        '<div class="st-row"><button type="button" class="btn st-btn" data-d="-1" aria-label="Decrease ' + o.label + '">&minus;</button>' +
+        '<input type="range" id="' + host.id + '-range" min="' + o.min + '" max="' + o.max + '" step="' + o.step + '" aria-label="' + o.label + '">' +
+        '<button type="button" class="btn st-btn" data-d="1" aria-label="Increase ' + o.label + '">+</button></div>';
+      var out = host.querySelector('b'), range = host.querySelector('input'), btns = host.querySelectorAll('button');
+      function set(v, user) {
+        v = clamp(Math.round(v / o.step) * o.step, o.min, o.max); v = +v.toFixed(2);
+        range.value = v; out.textContent = o.fmt ? o.fmt(v) : String(v);
+        range.style.setProperty('--p', ((v - o.min) / (o.max - o.min) * 100) + '%');
+        if (user) o.onChange(v);
+      }
+      range.addEventListener('input', function () { set(+range.value, true); });
+      Array.prototype.forEach.call(btns, function (btn) {
+        var d = +btn.getAttribute('data-d'), to = null, iv = null;
+        var bump = function () { set(+range.value + d * o.step, true); };
+        var stop = function () { clearTimeout(to); clearInterval(iv); to = iv = null; };
+        btn.addEventListener('pointerdown', function (e) {
+          if (btn.disabled) return;
+          e.preventDefault(); bump(); stop();
+          to = setTimeout(function () { iv = setInterval(bump, 70); }, 450);   // hold to repeat
+        });
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (n) { btn.addEventListener(n, stop); });
+        btn.addEventListener('click', function (e) { if (e.detail === 0) bump(); });   // keyboard
+        btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+      });
+      return {
+        set: function (v) { set(v, false); },
+        disable: function (dis) {
+          host.classList.toggle('disabled', dis); range.disabled = dis;
+          Array.prototype.forEach.call(btns, function (b) { b.disabled = dis; });
+        }
+      };
+    }
+
+    var oneDp = function (v) { return v.toFixed(1); };
+    var st = {
+      sinus: makeStepper($('stSinus'), { label: 'Sinus rate', unit: 'bpm', min: 40, max: 140, step: 1, onChange: function (v) { state.sinusRate = v; } }),
+      rate: makeStepper($('stRate'), { label: 'Rate', unit: 'ppm', min: 30, max: 180, step: 1, onChange: function (v) { state.pacingRate = v; } }),
+      output: makeStepper($('stOutput'), { label: 'Output', unit: 'mA', min: 0.5, max: 20, step: 0.5, fmt: oneDp, onChange: function (v) { state.output = v; } }),
+      threshold: makeStepper($('stThreshold'), { label: 'Capture threshold', unit: 'mA', min: 0.5, max: 15, step: 0.5, fmt: oneDp, onChange: function (v) { state.threshold = v; } }),
+      escape: makeStepper($('stEscape'), { label: 'Escape rate', unit: 'bpm', min: 0, max: 60, step: 1, onChange: function (v) { state.escapeRate = v; } })
+    };
+
+    function pressed(segId, attr, value) {
+      Array.prototype.forEach.call($(segId).querySelectorAll('button'), function (b) {
+        b.setAttribute('aria-pressed', String(b.getAttribute(attr) === String(value)));
+      });
+    }
+    function setMode(mode) {
+      state.mode = mode; pressed('modeSeg', 'data-mode', mode);
+      var paced = mode === 'vvi';
+      st.sinus.disable(paced); st.rate.disable(!paced); st.output.disable(!paced);
+    }
+    function syncAll() {
+      st.sinus.set(state.sinusRate); st.rate.set(state.pacingRate); st.output.set(state.output);
+      st.threshold.set(state.threshold); st.escape.set(state.escapeRate);
+      pressed('speedSeg', 'data-speed', state.speed); setMode(state.mode);
+      $('pauseBtn').textContent = state.paused ? 'Resume' : 'Pause';
+      $('ecgInfo').textContent = 'x1 \u00b7 ' + state.speed + ' mm/s';
+    }
+
+    $('modeSeg').addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b || b.getAttribute('data-mode') === state.mode) return;
+      setMode(b.getAttribute('data-mode')); Scheduler.modeChanged();
+    });
+    $('speedSeg').addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      state.speed = +b.getAttribute('data-speed'); syncAll();
+    });
+    $('pauseBtn').addEventListener('click', function () { state.paused = !state.paused; syncAll(); });
+    $('resetBtn').addEventListener('click', function () { reset(); });
+
+    // Heart symbol pulses on every detected QRS.
+    var heart = $('heart');
+    Scheduler.setOnQrs(function () {
+      if (heart.animate) heart.animate([{ transform: 'scale(1.6)', opacity: 1 }, { transform: 'scale(1)', opacity: 0.55 }], { duration: 260, easing: 'ease-out' });
+    });
+
+    // Readouts and alarms (DOM touched only when text changes).
+    var cache = {}, els = { hr: $('hrVal'), bp: $('bpVal'), map: $('mapVal'), spo2: $('spo2Val'), alarms: $('alarms') };
+    function put(key, text) { if (cache[key] !== text) { cache[key] = text; els[key].textContent = text; } }
+    var alarms = [];
+    function refresh() {
+      var v = Monitor.values, hr = Math.round(v.hr), sys = Math.round(v.sys), dia = Math.round(v.dia), spo2 = Math.round(v.spo2);
+      put('hr', String(hr)); put('bp', sys + '/' + dia); put('map', '(' + Math.round(Monitor.map()) + ')'); put('spo2', String(spo2));
+      alarms = [];
+      if (hr < 50) alarms.push('HR LOW'); else if (hr > 150) alarms.push('HR HIGH');
+      if (sys < 70) alarms.push('BP LOW');
+      if (spo2 < 92) alarms.push('SpO\u2082 LOW');
+      var key = alarms.join('|');
+      if (cache.alarms !== key) {
+        cache.alarms = key;
+        els.alarms.innerHTML = alarms.map(function (a) { return '<span class="alarm">' + a + '</span>'; }).join('');
+      }
+    }
+    return { syncAll: syncAll, refresh: refresh, alarms: function () { return alarms.slice(); } };
+  })();
+
+  /* ================= Main loop ================= */
+  function reset() {
+    Object.keys(DEFAULTS).forEach(function (k) { state[k] = DEFAULTS[k]; });
+    Scheduler.reset(); UI.syncAll(); UI.refresh();
+  }
+  var last = performance.now();
+  function frame(ts) {
+    var dt = clamp((ts - last) / 1000, 0, 0.25); last = ts;
+    if (!state.paused) { Scheduler.advance(dt); Monitor.update(dt, Scheduler.now()); }
+    Renderer.draw(Scheduler.now()); UI.refresh();
+    requestAnimationFrame(frame);
+  }
+  document.addEventListener('visibilitychange', function () { last = performance.now(); });
+
+  /* ================= Read-only debug object for tests ================= */
+  function recent(arr, key) { var t0 = Scheduler.now() - 10; return arr.filter(function (x) { return x[key] > t0 && x[key] <= Scheduler.now(); }); }
+  var ro = function (get) { return { get: get, enumerable: true }; };
+  window.__demo = Object.freeze(Object.defineProperties({}, {
+    mode: ro(function () { return state.mode === 'vvi' ? 'VVI' : 'sinus'; }),
+    paused: ro(function () { return state.paused; }),
+    speed: ro(function () { return state.speed; }),
+    sinusRate: ro(function () { return state.sinusRate; }),
+    pacingRate: ro(function () { return state.pacingRate; }),
+    output: ro(function () { return state.output; }),
+    threshold: ro(function () { return state.threshold; }),
+    escapeRate: ro(function () { return state.escapeRate; }),
+    capture: ro(function () { return state.mode === 'vvi' && Pacemaker.capturing(); }),
+    simTime: ro(function () { return Scheduler.now(); }),
+    spikesLast10s: ro(function () { return recent(Scheduler.spikes, 't').length; }),
+    capturedSpikesLast10s: ro(function () { return recent(Scheduler.spikes, 't').filter(function (s) { return s.captured; }).length; }),
+    qrsLast10s: ro(function () { return recent(Scheduler.beats, 'qrsT').length; }),
+    recentSpikes: ro(function () { return Object.freeze(recent(Scheduler.spikes, 't').map(function (s) { return Object.freeze({ t: s.t, captured: s.captured, wall: s.wall }); })); }),
+    recentQrs: ro(function () { return Object.freeze(recent(Scheduler.beats, 'qrsT').map(function (b) { return Object.freeze({ t: b.qrsT, type: b.type }); })); }),
+    monitor: ro(function () {
+      var v = Monitor.values;
+      return Object.freeze({ hr: Math.round(v.hr), sys: Math.round(v.sys), dia: Math.round(v.dia), map: Math.round(Monitor.map()), spo2: Math.round(v.spo2), alarms: Object.freeze(UI.alarms()) });
+    })
+  }));
+
+  reset();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
